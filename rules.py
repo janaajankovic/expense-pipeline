@@ -1,4 +1,7 @@
 """Expense policy rules. Turns extracted facts into a final decision.
+
+The rules are plain Python so every decision is predictable and easy to explain.
+Checks run in order; the first one that applies decides the result.
 """
 
 from collections import defaultdict
@@ -83,64 +86,66 @@ def decide(claim: dict, info: DocumentInfo, duplicate_ids: list[str]) -> Decisio
         details = info.notes.strip().rstrip(".") or "the items do not look like a business expense"
         return result(REJECTED, f"Personal expenses are not reimbursed: {details}.")
 
+    # Rules 1-4: category limits
+    decision, reasoning = check_category_limit(category, amount, info)
+
+    # A clear limit violation is rejected even if the purpose is also unclear.
+    if decision == REJECTED:
+        return result(decision, reasoning)
+
     # Rule 7: clear business purpose
     if not info.business_purpose_clear:
         details = info.notes.strip().rstrip(".") or f"the description '{claim['description']}' is too vague"
+        details = details[:1].lower() + details[1:]
         return result(MANUAL_REVIEW, (
             f"The business purpose is not clear: {details}. "
             "Reviewer should ask the employee what the expense was for."
         ))
 
-    # Rules 1-4: category limits
+    return result(decision, reasoning)
+
+
+def check_category_limit(category: str, amount: float, info: DocumentInfo) -> tuple[str, str]:
+    """Applies the limit for the expense category. Returns (decision, reasoning)."""
     if category == "meal":
         if info.is_client_meal:
             if not info.client_name:
-                return result(MANUAL_REVIEW, (
-                    "Client meal without a client name. Reviewer should ask which client attended."
-                ))
+                return MANUAL_REVIEW, "Client meal without a client name. Reviewer should ask which client attended."
             if amount > CLIENT_MEAL_LIMIT:
-                return result(REJECTED, (
-                    f"Client meal of {amount:.2f} EUR is over the {CLIENT_MEAL_LIMIT:.0f} EUR limit."
-                ))
-            return result(APPROVED, (
+                return REJECTED, f"Client meal of {amount:.2f} EUR is over the {CLIENT_MEAL_LIMIT:.0f} EUR limit."
+            return APPROVED, (
                 f"Client meal with {info.client_name}, {amount:.2f} EUR, "
                 f"within the {CLIENT_MEAL_LIMIT:.0f} EUR limit."
-            ))
+            )
         if amount > MEAL_LIMIT:
-            return result(REJECTED, (
-                f"Meal of {amount:.2f} EUR is over the {MEAL_LIMIT:.0f} EUR limit for meals without a client."
-            ))
-        return result(APPROVED, f"Meal of {amount:.2f} EUR, within the {MEAL_LIMIT:.0f} EUR limit.")
+            return REJECTED, f"Meal of {amount:.2f} EUR is over the {MEAL_LIMIT:.0f} EUR limit for meals without a client."
+        return APPROVED, f"Meal of {amount:.2f} EUR, within the {MEAL_LIMIT:.0f} EUR limit."
 
     if category == "transport":
         if info.is_taxi:
-            return result(APPROVED, "Taxi ride with a clear business purpose.")
-        return result(APPROVED, "Public transport, which is always reimbursed.")
+            return APPROVED, "Taxi ride with a clear business purpose."
+        return APPROVED, "Public transport, which is always reimbursed."
 
     if category == "accommodation":
         nights = info.nights or 1
         room_total = sum(i.amount for i in info.line_items if i.category == "accommodation")
         per_night = room_total / nights
         if per_night > NIGHT_LIMIT:
-            return result(REJECTED, (
-                f"Accommodation costs {per_night:.2f} EUR per night, over the {NIGHT_LIMIT:.0f} EUR limit."
-            ))
-        return result(APPROVED, (
+            return REJECTED, f"Accommodation costs {per_night:.2f} EUR per night, over the {NIGHT_LIMIT:.0f} EUR limit."
+        return APPROVED, (
             f"Accommodation of {per_night:.2f} EUR per night ({nights} night(s)), "
             f"within the {NIGHT_LIMIT:.0f} EUR limit."
-        ))
+        )
 
     if category in ("equipment", "software", "services"):
         if amount > PURCHASE_LIMIT:
-            return result(MANUAL_REVIEW, (
+            return MANUAL_REVIEW, (
                 f"{category.capitalize()} of {amount:.2f} EUR is over {PURCHASE_LIMIT:.0f} EUR. "
                 "Reviewer should confirm the purchase was needed and pre-approved."
-            ))
-        return result(APPROVED, (
-            f"{category.capitalize()} of {amount:.2f} EUR, within the {PURCHASE_LIMIT:.0f} EUR limit."
-        ))
+            )
+        return APPROVED, f"{category.capitalize()} of {amount:.2f} EUR, within the {PURCHASE_LIMIT:.0f} EUR limit."
 
-    return result(MANUAL_REVIEW, (
+    return MANUAL_REVIEW, (
         "The expense does not fit any policy category. "
         "Reviewer should check whether it is a valid business expense."
-    ))
+    )
