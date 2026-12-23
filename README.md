@@ -117,6 +117,7 @@ Where the policy does not say what the outcome is, I chose:
 
 The `google-genai` SDK used API version `v1` by default, where `gemini-flash-lite-latest`
 returned HTTP 404. The client is set to `v1beta`, where the model is available.
+
 During the full run, the API returned HTTP 503 (service busy) five times.
 Each request was retried automatically and succeeded, and no claim was lost.
 
